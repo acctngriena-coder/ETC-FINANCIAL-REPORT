@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>ETC 2026 — Live P&L Dashboard</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  </head>
+<body>
+  <header>
+    <h1>ETC 2026 — Live P&L Dashboard</h1>
+  <p class="subtitle">Auto-synced from Google Sheets · <span id="last-updated">loading…</span>span></p>p>
+  <button id="refresh">Refresh now</button>button>
+  </header>
+<section class="kpis">
+<div class="kpi"><div class="kpi-label">Total Invoiced</div>div><div class="kpi-value" id="kpi-invoiced">—</div>div></div>div>
+<div class="kpi"><div class="kpi-label">Total Received</div>div><div class="kpi-value" id="kpi-received">—</div>div></div>div>
+<div class="kpi"><div class="kpi-label">Outstanding</div>div><div class="kpi-value" id="kpi-outstanding">—</div>div></div>div>
+<div class="kpi"><div class="kpi-label">Collection Rate</div>div><div class="kpi-value" id="kpi-rate">—</div>div></div>div>
+</section>section>
+<section class="charts">
+<div class="chart-card"><h3>Received by Month</h3><canvas id="monthChart"></canvas>canvas></div>div>
+<div class="chart-card"><h3>Status Breakdown</h3><canvas id="statusChart"></canvas>canvas></div>div>
+</section>section>
+<section>
+  <h2>Invoices</h2>h2>
+  <div class="controls">
+    <input type="text" id="search" placeholder="Search affiliate, company, invoice…" />
+    <select id="month-filter"><option value="">All months</option>option></select>select>
+    <select id="status-filter"><option value="">All statuses</option>option></select>select>
+  </div>div>
+  <div class="table-wrap"><table id="invoices"><thead></thead><tbody></tbody></table>table></div>div>
+</section>
+<footer><p>Data source: Google Sheets · Hosted on GitHub Pages</p></footer>
+<script src="app.js"></script>
+</body>
+</html>html>
+</p></footer></tbody></thead>
+</section></h3></h1>
+  </header>
+</body></title>
+  </head>
