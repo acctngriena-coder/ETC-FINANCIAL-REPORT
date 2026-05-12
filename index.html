@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=1778580001027" />
+<link rel="stylesheet" href="styles.css?v=1778580392467" />
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 </head>
@@ -47,6 +47,7 @@
       <div class="progress"><div class="progress-bar" id="kpi-rate-bar"></div></div>
     </div>
   </section>
+
   <section class="charts">
     <div class="card chart-card">
       <div class="card-head">
@@ -64,6 +65,30 @@
       <canvas id="statusChart"></canvas>
     </div>
   </section>
+
+  <section class="card monthly-section">
+    <div class="card-head">
+      <h3>Monthly Revenue &amp; Outstanding</h3>
+      <span class="muted">Per-month breakdown of billed, collected, and unpaid amounts</span>
+    </div>
+    <div class="table-wrap">
+      <table id="monthly-table">
+        <thead>
+          <tr>
+            <th>Month</th>
+            <th class="num">Invoices</th>
+            <th class="num">Invoiced</th>
+            <th class="num">Revenue (Received)</th>
+            <th class="num">Outstanding</th>
+            <th>Collection</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+        <tfoot></tfoot>
+      </table>
+    </div>
+  </section>
+
   <section class="card table-section">
     <div class="card-head">
       <h3>Invoices</h3>
@@ -98,6 +123,6 @@
 <footer class="site-footer">
   <span>elitetrade.club · Data source: Google Sheets · Auto-refresh every 5 minutes · Hosted on GitHub Pages</span>
 </footer>
-<script src="app.js?v=1778580001027"></script>
+<script src="app.js?v=1778580392467"></script>
 </body>
 </html>
