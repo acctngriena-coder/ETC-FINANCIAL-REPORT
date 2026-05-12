@@ -1,44 +1,103 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>ETC 2026 — Live P&L Dashboard</title>
-  <link rel="stylesheet" href="styles.css" />
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
-  </head>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>ETC 2026 — P&amp;L Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css" />
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+</head>
 <body>
-  <header>
-    <h1>ETC 2026 — Live P&L Dashboard</h1>
-  <p class="subtitle">Auto-synced from Google Sheets · <span id="last-updated">loading…</span>span></p>p>
-  <button id="refresh">Refresh now</button>button>
-  </header>
-<section class="kpis">
-<div class="kpi"><div class="kpi-label">Total Invoiced</div>div><div class="kpi-value" id="kpi-invoiced">—</div>div></div>div>
-<div class="kpi"><div class="kpi-label">Total Received</div>div><div class="kpi-value" id="kpi-received">—</div>div></div>div>
-<div class="kpi"><div class="kpi-label">Outstanding</div>div><div class="kpi-value" id="kpi-outstanding">—</div>div></div>div>
-<div class="kpi"><div class="kpi-label">Collection Rate</div>div><div class="kpi-value" id="kpi-rate">—</div>div></div>div>
-</section>section>
-<section class="charts">
-<div class="chart-card"><h3>Received by Month</h3><canvas id="monthChart"></canvas>canvas></div>div>
-<div class="chart-card"><h3>Status Breakdown</h3><canvas id="statusChart"></canvas>canvas></div>div>
-</section>section>
-<section>
-  <h2>Invoices</h2>h2>
-  <div class="controls">
-    <input type="text" id="search" placeholder="Search affiliate, company, invoice…" />
-    <select id="month-filter"><option value="">All months</option>option></select>select>
-    <select id="status-filter"><option value="">All statuses</option>option></select>select>
-  </div>div>
-  <div class="table-wrap"><table id="invoices"><thead></thead><tbody></tbody></table>table></div>div>
-</section>
-<footer><p>Data source: Google Sheets · Hosted on GitHub Pages</p></footer>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">ETC<span>.club</span></div>
+    <div class="brand-sub">2026 P&amp;L Dashboard</div>
+  </div>
+  <div class="topbar-actions">
+    <span class="status-dot" id="status-dot"></span>
+    <span class="muted" id="last-updated">loading…</span>
+    <button class="btn btn-ghost" id="theme-toggle" title="Toggle theme">🌙</button>
+    <button class="btn btn-primary" id="refresh">↻ Refresh</button>
+  </div>
+</header>
+<main>
+  <section class="kpis">
+    <div class="kpi">
+      <div class="kpi-label">Total Invoiced</div>
+      <div class="kpi-value" id="kpi-invoiced">—</div>
+      <div class="kpi-foot">Across all months</div>
+    </div>
+    <div class="kpi kpi-accent">
+      <div class="kpi-label">Total Received</div>
+      <div class="kpi-value" id="kpi-received">—</div>
+      <div class="kpi-foot">Payments collected</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Outstanding</div>
+      <div class="kpi-value" id="kpi-outstanding">—</div>
+      <div class="kpi-foot">Invoiced minus received</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Collection Rate</div>
+      <div class="kpi-value" id="kpi-rate">—</div>
+      <div class="progress"><div class="progress-bar" id="kpi-rate-bar"></div></div>
+    </div>
+  </section>
+  <section class="charts">
+    <div class="card chart-card">
+      <div class="card-head">
+        <h3>Monthly Trend</h3>
+        <div class="chip-row" id="chart-mode">
+          <button class="chip is-active" data-mode="received">Received</button>
+          <button class="chip" data-mode="invoiced">Invoiced</button>
+          <button class="chip" data-mode="outstanding">Outstanding</button>
+        </div>
+      </div>
+      <canvas id="monthChart"></canvas>
+    </div>
+    <div class="card chart-card">
+      <div class="card-head"><h3>Status Breakdown</h3></div>
+      <canvas id="statusChart"></canvas>
+    </div>
+  </section>
+  <section class="card table-section">
+    <div class="card-head">
+      <h3>Invoices</h3>
+      <div class="actions-row">
+        <button class="btn btn-ghost" id="export-csv">⬇ Export CSV</button>
+      </div>
+    </div>
+    <div class="tabs" id="status-tabs">
+      <button class="tab is-active" data-status="">All</button>
+      <button class="tab" data-status="Paid">Paid</button>
+      <button class="tab" data-status="Unpaid">Unpaid</button>
+      <button class="tab" data-status="Pending">Pending</button>
+      <button class="tab" data-status="NO FINAL COUNT">No Final Count</button>
+    </div>
+    <div class="controls">
+      <input type="search" id="search" placeholder="Search affiliate, company, invoice ID…" />
+      <select id="month-filter"><option value="">All months</option></select>
+    </div>
+    <div class="chip-row month-chips" id="month-chips">
+      <button class="chip is-active" data-month="">All</button>
+    </div>
+    <div class="table-wrap">
+      <table id="invoices">
+        <thead></thead>
+        <tbody></tbody>
+        <tfoot></tfoot>
+      </table>
+    </div>
+    <div class="empty" id="empty-state" hidden>No invoices match your filters.</div>
+  </section>
+</main>
+<footer class="site-footer">
+  <span>Data source: Google Sheets · Auto-refresh every 5 minutes · Hosted on GitHub Pages</span>
+</footer>
 <script src="app.js"></script>
 </body>
-</html>html>
-</p></footer></tbody></thead>
-</section></h3></h1>
-  </header>
-</body></title>
-  </head>
+</html>
