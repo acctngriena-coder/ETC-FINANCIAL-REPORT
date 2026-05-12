@@ -1,148 +1,349 @@
-// === ETC 2026 P&L Dashboard ===
-// Pulls live data from the Google Sheet via gviz CSV (requires sheet sharing = Anyone with link can view).
+// ETC 2026 P&L Dashboard
+// Live data from Google Sheets via gviz CSV. Sheet must be "Anyone with the link can view".
+
 const SHEET_ID = "1rrYVlV4-ITMt7BVG57wAgD0JA0OAC_btmCXhHF_g35E";
 const SHEETS = ["January","Feb","March","April","May","June"];
-const csvUrl = (sheet) => `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheet)}`;
+const csvUrl = (sheet) => "https://docs.google.com/spreadsheets/d/" + SHEET_ID + "/gviz/tq?tqx=out:csv&sheet=" + encodeURIComponent(sheet);
 
-const fmtMoney = (n) => (isNaN(n)||n===null) ? "—" : n.toLocaleString("en-US",{style:"currency",currency:"USD",maximumFractionDigits:2});
+const $ = (id) => document.getElementById(id);
+const fmtMoney = (n) => (n === null || n === undefined || isNaN(n)) ? "—" :
+  n.toLocaleString("en-US",{style:"currency",currency:"USD",maximumFractionDigits:2});
 const parseMoney = (v) => {
-    if (v === null || v === undefined || v === "") return 0;
-    const s = String(v).replace(/[^0-9.\-]/g,"");
-    const n = parseFloat(s);
-    return isNaN(n) ? 0 : n;
+  if (v === null || v === undefined || v === "") return 0;
+  const s = String(v).replace(/[^0-9.\-]/g,"");
+  const n = parseFloat(s);
+  return isNaN(n) ? 0 : n;
+};
+const escapeHtml = (s) => String(s == null ? "" : s)
+  .replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
+  .replaceAll('"',"&quot;").replaceAll("'","&#39;");
+
+const STATE = {
+  rows: [],
+  filters: { search: "", month: "", status: "", monthChip: "" },
+  sort: { key: "month", dir: "asc" },
+  chartMode: "received",
+  theme: localStorage.getItem("etc-theme") || "light",
 };
 
-let ALL = [];
-let monthChart, statusChart;
-
+// ---------- Data loading ----------
 async function loadSheet(name){
-    try{
-          const res = await fetch(csvUrl(name), {cache:"no-store"});
-          if(!res.ok) return [];
-          const text = await res.text();
-          const parsed = Papa.parse(text,{header:true,skipEmptyLines:true});
-          return parsed.data.map(r => ({...r, _month:name}));
-    }catch(e){console.warn("Failed",name,e);return []}
+  try{
+    const res = await fetch(csvUrl(name), { cache: "no-store" });
+    if(!res.ok) return [];
+    const text = await res.text();
+    const parsed = Papa.parse(text, { header: true, skipEmptyLines: true });
+    return parsed.data.map(r => ({ ...r, _month: name }));
+  }catch(e){
+    console.warn("Failed to load", name, e);
+    return [];
+  }
+}
+
+function normalizeKeys(row){
+  const out = { _month: row._month };
+  for(const k of Object.keys(row)){
+    if(!k) continue;
+    out[k.trim()] = row[k];
+  }
+  return out;
+}
+
+function isRealInvoice(row){
+  const id = (row["Invoice ID"] || "").toString().trim();
+  const affiliate = (row["Affiliate Name"] || "").toString().trim();
+  const invAmt = parseMoney(row["Invoice Amount"]);
+  const rcvAmt = parseMoney(row["Inv Amount rcvd"] || row["Inv Amount Rcvd"]);
+  // Skip totals/summary rows
+  if(/^total/i.test(id) || /^total/i.test(affiliate)) return false;
+  // Skip rows with no meaningful values
+  if(!id && !affiliate && invAmt === 0 && rcvAmt === 0) return false;
+  return true;
 }
 
 async function loadAll(){
-    const lists = await Promise.all(SHEETS.map(loadSheet));
-    ALL = lists.flat().filter(r => {
-          const keys = Object.keys(r);
-          return keys.some(k => (r[k]||"").toString().trim().length > 0);
-    });
-    render();
-    document.getElementById("last-updated").textContent = "updated " + new Date().toLocaleString();
+  setLoading(true);
+  const lists = await Promise.all(SHEETS.map(loadSheet));
+  let rows = lists.flat().map(normalizeKeys).filter(isRealInvoice);
+  // Deduplicate by (month + invoice id + affiliate + amount)
+  const seen = new Set();
+  rows = rows.filter(r => {
+    const key = [r._month, r["Invoice ID"], r["Affiliate Name"], r["Invoice Amount"]].join("|");
+    if(seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  STATE.rows = rows;
+  buildFilterOptions();
+  render();
+  setLoading(false);
+  $("last-updated").textContent = "Updated " + new Date().toLocaleTimeString();
 }
 
+function setLoading(b){
+  const dot = $("status-dot");
+  if(!dot) return;
+  dot.style.background = b ? "var(--warn)" : "var(--success)";
+}
+
+// ---------- Filters / sort ----------
 function statusClass(s){
-    const t = (s||"").toLowerCase();
-    if(t.includes("paid")) return "pill-paid";
-    if(t.includes("unpaid")||t.includes("overdue")) return "pill-unpaid";
-    if(t.includes("pending")||t.includes("no final")) return "pill-pending";
-    return "pill-other";
+  const t = (s||"").toLowerCase();
+  if(t.includes("paid")) return "pill-paid";
+  if(t.includes("unpaid") || t.includes("overdue")) return "pill-unpaid";
+  if(t.includes("pending") || t.includes("no final")) return "pill-pending";
+  return "pill-other";
 }
 
-function getCol(row, names){
-    for(const n of names){
-          const k = Object.keys(row).find(k => k && k.toLowerCase().trim() === n.toLowerCase());
-          if(k) return row[k];
+function filteredRows(){
+  const { search, month, status, monthChip } = STATE.filters;
+  const q = search.toLowerCase();
+  return STATE.rows.filter(r => {
+    if(month && r._month !== month) return false;
+    if(monthChip && r._month !== monthChip) return false;
+    if(status){
+      const s = (r["STATUS"] || r["Status"] || "").toLowerCase();
+      if(!s.includes(status.toLowerCase())) return false;
     }
-    return "";
+    if(!q) return true;
+    return Object.values(r).some(v => (v || "").toString().toLowerCase().includes(q));
+  });
 }
 
-function render(){
-    const q = document.getElementById("search").value.toLowerCase();
-    const mFilter = document.getElementById("month-filter").value;
-    const sFilter = document.getElementById("status-filter").value;
+function sortRows(rows){
+  const { key, dir } = STATE.sort;
+  const mul = dir === "asc" ? 1 : -1;
+  const monthIdx = m => SHEETS.indexOf(m);
+  return [...rows].sort((a,b) => {
+    let av, bv;
+    switch(key){
+      case "month": av = monthIdx(a._month); bv = monthIdx(b._month); break;
+      case "invoiced": av = parseMoney(a["Invoice Amount"]); bv = parseMoney(b["Invoice Amount"]); break;
+      case "received": av = parseMoney(a["Inv Amount rcvd"]); bv = parseMoney(b["Inv Amount rcvd"]); break;
+      default: av = (a[key] || "").toString().toLowerCase(); bv = (b[key] || "").toString().toLowerCase();
+    }
+    if(av < bv) return -1 * mul;
+    if(av > bv) return 1 * mul;
+    return 0;
+  });
+}
 
-  const rows = ALL.filter(r => {
-        if(mFilter && r._month !== mFilter) return false;
-        const status = getCol(r,["STATUS","Status"]);
-        if(sFilter && status !== sFilter) return false;
-        if(!q) return true;
-        return Object.values(r).some(v => (v||"").toString().toLowerCase().includes(q));
+function buildFilterOptions(){
+  const monthSel = $("month-filter");
+  monthSel.innerHTML = '<option value="">All months</option>' +
+    SHEETS.map(m => "<option value='" + m + "'>" + m + "</option>").join("");
+  const chips = $("month-chips");
+  chips.innerHTML = '<button class="chip is-active" data-month="">All</button>' +
+    SHEETS.map(m => '<button class="chip" data-month="' + m + '">' + m + '</button>').join("");
+  chips.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => {
+    chips.querySelectorAll(".chip").forEach(c => c.classList.remove("is-active"));
+    b.classList.add("is-active");
+    STATE.filters.monthChip = b.dataset.month;
+    render();
+  }));
+}
+
+// ---------- KPIs ----------
+function computeKpis(rows){
+  let invoiced = 0, received = 0;
+  rows.forEach(r => {
+    invoiced += parseMoney(r["Invoice Amount"]);
+    received += parseMoney(r["Inv Amount rcvd"] || r["Inv Amount Rcvd"]);
+  });
+  // Outstanding cannot be negative for display; cap collection rate at 100%
+  const outstanding = Math.max(0, invoiced - received);
+  const ratePct = invoiced > 0 ? Math.min(100, (received / invoiced) * 100) : 0;
+  return { invoiced, received, outstanding, ratePct };
+}
+
+function renderKpis(rows){
+  const { invoiced, received, outstanding, ratePct } = computeKpis(rows);
+  $("kpi-invoiced").textContent = fmtMoney(invoiced);
+  $("kpi-received").textContent = fmtMoney(received);
+  $("kpi-outstanding").textContent = fmtMoney(outstanding);
+  $("kpi-rate").textContent = ratePct.toFixed(1) + "%";
+  $("kpi-rate-bar").style.width = ratePct + "%";
+}
+
+// ---------- Table ----------
+const COLUMNS = [
+  { key: "_month",        label: "Month" },
+  { key: "Invoice ID",    label: "Invoice ID" },
+  { key: "Inv Date",      label: "Date" },
+  { key: "Company",       label: "Company" },
+  { key: "Affiliate Name",label: "Affiliate" },
+  { key: "invoiced",      label: "Invoiced", num: true },
+  { key: "received",      label: "Received", num: true },
+  { key: "STATUS",        label: "Status" },
+];
+
+function renderTable(rows){
+  const thead = document.querySelector("#invoices thead");
+  const sortKey = STATE.sort.key, dir = STATE.sort.dir;
+  thead.innerHTML = "<tr>" + COLUMNS.map(c => {
+    const ind = (c.key === sortKey) ? '<span class="sort-ind">' + (dir === "asc" ? "▲" : "▼") + '</span>' : "";
+    return "<th data-key='" + c.key + "' class='" + (c.num ? "num" : "") + "'>" + c.label + ind + "</th>";
+  }).join("") + "</tr>";
+  thead.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
+    const k = th.dataset.key;
+    if(STATE.sort.key === k){ STATE.sort.dir = STATE.sort.dir === "asc" ? "desc" : "asc"; }
+    else { STATE.sort.key = k; STATE.sort.dir = "asc"; }
+    render();
+  }));
+
+  const tbody = document.querySelector("#invoices tbody");
+  if(rows.length === 0){
+    tbody.innerHTML = "";
+    $("empty-state").hidden = false;
+  } else {
+    $("empty-state").hidden = true;
+    tbody.innerHTML = rows.map(r => {
+      const status = r["STATUS"] || r["Status"] || "";
+      return "<tr>" +
+        "<td>" + escapeHtml(r._month) + "</td>" +
+        "<td>" + escapeHtml(r["Invoice ID"]) + "</td>" +
+        "<td>" + escapeHtml(r["Inv Date"]) + "</td>" +
+        "<td>" + escapeHtml(r["Company"]) + "</td>" +
+        "<td>" + escapeHtml(r["Affiliate Name"]) + "</td>" +
+        "<td class='num'>" + fmtMoney(parseMoney(r["Invoice Amount"])) + "</td>" +
+        "<td class='num'>" + fmtMoney(parseMoney(r["Inv Amount rcvd"] || r["Inv Amount Rcvd"])) + "</td>" +
+        "<td>" + (status ? "<span class='pill " + statusClass(status) + "'>" + escapeHtml(status) + "</span>" : "") + "</td>" +
+        "</tr>";
+    }).join("");
+  }
+
+  // Footer totals
+  const { invoiced, received } = computeKpis(rows);
+  const tfoot = document.querySelector("#invoices tfoot");
+  tfoot.innerHTML = "<tr>" +
+    "<td colspan='5'>Total (" + rows.length + " invoice" + (rows.length === 1 ? "" : "s") + ")</td>" +
+    "<td class='num'>" + fmtMoney(invoiced) + "</td>" +
+    "<td class='num'>" + fmtMoney(received) + "</td>" +
+    "<td></td></tr>";
+}
+
+// ---------- Charts ----------
+let monthChart, statusChart;
+function renderCharts(rows){
+  const byMonth = {};
+  SHEETS.forEach(m => byMonth[m] = { invoiced: 0, received: 0 });
+  rows.forEach(r => {
+    const m = r._month;
+    if(!byMonth[m]) return;
+    byMonth[m].invoiced += parseMoney(r["Invoice Amount"]);
+    byMonth[m].received += parseMoney(r["Inv Amount rcvd"] || r["Inv Amount Rcvd"]);
+  });
+  const mode = STATE.chartMode;
+  const data = SHEETS.map(m => {
+    if(mode === "received") return byMonth[m].received;
+    if(mode === "invoiced") return byMonth[m].invoiced;
+    return Math.max(0, byMonth[m].invoiced - byMonth[m].received);
   });
 
-  let invoiced=0, received=0;
-    rows.forEach(r => {
-          invoiced += parseMoney(getCol(r,["Invoice Amount"]));
-          received += parseMoney(getCol(r,["Inv Amount rcvd","Inv Amount Rcvd"]));
-    });
-    const outstanding = invoiced - received;
-    const rate = invoiced > 0 ? (received/invoiced*100) : 0;
-
-  document.getElementById("kpi-invoiced").textContent = fmtMoney(invoiced);
-    document.getElementById("kpi-received").textContent = fmtMoney(received);
-    document.getElementById("kpi-outstanding").textContent = fmtMoney(outstanding);
-    document.getElementById("kpi-rate").textContent = rate.toFixed(1) + "%";
-
-  // table
-  const headers = ["Month","Invoice ID","Inv Date","Company","Affiliate Name","Invoice Amount","Inv Amount rcvd","STATUS","Notes"];
-    const thead = document.querySelector("#invoices thead");
-    thead.innerHTML = "<tr>" + headers.map(h => `<th>${h}</th>`).join("") + "</tr>";
-    const tbody = document.querySelector("#invoices tbody");
-    tbody.innerHTML = rows.map(r => {
-          const status = getCol(r,["STATUS","Status"]);
-          const notesKey = Object.keys(r).find(k => k && !["Invoice ID","Inv Date","Company","Affiliate Name","Invoice Amount","Inv Amount rcvd","STATUS","_month"].includes(k));
-          const notes = notesKey ? (r[notesKey]||"") : "";
-          return `<tr>
-                <td>${r._month}</td>
-                      <td>${getCol(r,["Invoice ID"])}</td>
-                            <td>${getCol(r,["Inv Date"])}</td>
-                                  <td>${getCol(r,["Company"])}</td>
-                                        <td>${getCol(r,["Affiliate Name"])}</td>
-                                              <td class="num">${fmtMoney(parseMoney(getCol(r,["Invoice Amount"])))}</td>
-                                                    <td class="num">${fmtMoney(parseMoney(getCol(r,["Inv Amount rcvd","Inv Amount Rcvd"])))}</td>
-                                                          <td>${status?`<span class="pill ${statusClass(status)}">${status}</span>`:""}</td>
-                                                                <td>${notes}</td>
-                                                                    </tr>`;
-    }).join("");
-
-  // filter options
-  const monthSel = document.getElementById("month-filter");
-    if(monthSel.options.length <= 1){
-          SHEETS.forEach(m => { const o=document.createElement("option"); o.value=m; o.textContent=m; monthSel.appendChild(o); });
-    }
-    const statusSel = document.getElementById("status-filter");
-    const statuses = [...new Set(ALL.map(r => getCol(r,["STATUS","Status"])).filter(Boolean))];
-    if(statusSel.options.length <= 1){
-          statuses.forEach(s => { const o=document.createElement("option"); o.value=s; o.textContent=s; statusSel.appendChild(o); });
-    }
-
-  drawCharts(rows);
-}
-
-function drawCharts(rows){
-    const byMonth = {};
-    SHEETS.forEach(m => byMonth[m] = 0);
-    rows.forEach(r => { byMonth[r._month] = (byMonth[r._month]||0) + parseMoney(getCol(r,["Inv Amount rcvd","Inv Amount Rcvd"])); });
+  const inkMuted = getComputedStyle(document.body).getPropertyValue("--muted").trim() || "#6b6b7b";
+  const lineColor = getComputedStyle(document.body).getPropertyValue("--line").trim() || "#ece4d2";
+  const primary = getComputedStyle(document.body).getPropertyValue("--primary").trim() || "#4a36ec";
 
   if(monthChart) monthChart.destroy();
-    monthChart = new Chart(document.getElementById("monthChart"),{
-          type:"bar",
-          data:{labels:SHEETS,datasets:[{label:"Received",data:SHEETS.map(m=>byMonth[m]),backgroundColor:"#22c55e"}]},
-          options:{responsive:true,plugins:{legend:{display:false}},scales:{y:{ticks:{color:"#94a3b8",callback:v=>"$"+v.toLocaleString()},grid:{color:"#334155"}},x:{ticks:{color:"#94a3b8"},grid:{color:"#334155"}}}}
-    });
+  monthChart = new Chart(document.getElementById("monthChart"), {
+    type: "bar",
+    data: { labels: SHEETS, datasets: [{
+      label: mode.charAt(0).toUpperCase()+mode.slice(1),
+      data, backgroundColor: primary, borderRadius: 8, maxBarThickness: 56,
+    }]},
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => fmtMoney(c.parsed.y) } } },
+      scales: {
+        y: { ticks: { color: inkMuted, callback: v => "$" + Number(v).toLocaleString() }, grid: { color: lineColor } },
+        x: { ticks: { color: inkMuted }, grid: { display: false } }
+      }
+    }
+  });
 
   const statusTotals = {};
-    rows.forEach(r => {
-          const s = getCol(r,["STATUS","Status"]) || "Unknown";
-          statusTotals[s] = (statusTotals[s]||0) + parseMoney(getCol(r,["Invoice Amount"]));
-    });
-    if(statusChart) statusChart.destroy();
-    const palette = ["#22c55e","#ef4444","#f59e0b","#38bdf8","#a78bfa","#f472b6"];
-    statusChart = new Chart(document.getElementById("statusChart"),{
-          type:"doughnut",
-          data:{labels:Object.keys(statusTotals),datasets:[{data:Object.values(statusTotals),backgroundColor:palette}]},
-          options:{responsive:true,plugins:{legend:{position:"bottom",labels:{color:"#e2e8f0"}}}}
-    });
+  rows.forEach(r => {
+    const s = (r["STATUS"] || r["Status"] || "Unknown").toString().trim() || "Unknown";
+    statusTotals[s] = (statusTotals[s] || 0) + parseMoney(r["Invoice Amount"]);
+  });
+  if(statusChart) statusChart.destroy();
+  const palette = [primary, "#ffd84d", "#2ecc71", "#ef4444", "#f59e0b", "#38bdf8"];
+  statusChart = new Chart(document.getElementById("statusChart"), {
+    type: "doughnut",
+    data: { labels: Object.keys(statusTotals),
+            datasets: [{ data: Object.values(statusTotals), backgroundColor: palette, borderWidth: 0 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, cutout: "62%",
+      plugins: {
+        legend: { position: "bottom", labels: { color: inkMuted, boxWidth: 10 } },
+        tooltip: { callbacks: { label: c => c.label + ": " + fmtMoney(c.parsed) } }
+      }
+    }
+  });
 }
 
-document.getElementById("search").addEventListener("input", render);
-document.getElementById("month-filter").addEventListener("change", render);
-document.getElementById("status-filter").addEventListener("change", render);
-document.getElementById("refresh").addEventListener("click", loadAll);
+// ---------- Render orchestration ----------
+function render(){
+  const rows = sortRows(filteredRows());
+  renderKpis(rows);
+  renderTable(rows);
+  renderCharts(rows);
+}
 
+// ---------- CSV Export ----------
+function exportCsv(){
+  const rows = sortRows(filteredRows());
+  const headers = ["Month","Invoice ID","Inv Date","Company","Affiliate Name","Invoice Amount","Inv Amount rcvd","STATUS"];
+  const csv = [headers.join(",")].concat(rows.map(r => headers.map(h => {
+    const key = h === "Month" ? "_month" : h;
+    const val = r[key] || r[key.toLowerCase()] || "";
+    return '"' + String(val).replaceAll('"','""') + '"';
+  }).join(","))).join("\n");
+  const blob = new Blob([csv], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = "etc2026-invoices-" + new Date().toISOString().slice(0,10) + ".csv";
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// ---------- Theme ----------
+function applyTheme(){
+  document.documentElement.dataset.theme = STATE.theme;
+  const btn = $("theme-toggle");
+  if(btn) btn.textContent = STATE.theme === "dark" ? "☀️" : "🌙";
+}
+
+// ---------- Wire up ----------
+function wire(){
+  $("search").addEventListener("input", (e) => { STATE.filters.search = e.target.value; render(); });
+  $("month-filter").addEventListener("change", (e) => { STATE.filters.month = e.target.value; render(); });
+
+  document.querySelectorAll("#status-tabs .tab").forEach(t => t.addEventListener("click", () => {
+    document.querySelectorAll("#status-tabs .tab").forEach(x => x.classList.remove("is-active"));
+    t.classList.add("is-active");
+    STATE.filters.status = t.dataset.status || "";
+    render();
+  }));
+
+  document.querySelectorAll("#chart-mode .chip").forEach(c => c.addEventListener("click", () => {
+    document.querySelectorAll("#chart-mode .chip").forEach(x => x.classList.remove("is-active"));
+    c.classList.add("is-active");
+    STATE.chartMode = c.dataset.mode;
+    renderCharts(sortRows(filteredRows()));
+  }));
+
+  $("refresh").addEventListener("click", loadAll);
+  $("export-csv").addEventListener("click", exportCsv);
+  $("theme-toggle").addEventListener("click", () => {
+    STATE.theme = STATE.theme === "dark" ? "light" : "dark";
+    localStorage.setItem("etc-theme", STATE.theme);
+    applyTheme();
+    render();
+  });
+}
+
+applyTheme();
+wire();
 loadAll();
-setInterval(loadAll, 5*60*1000); // auto-refresh every 5 minutes
+setInterval(loadAll, 5 * 60 * 1000);
