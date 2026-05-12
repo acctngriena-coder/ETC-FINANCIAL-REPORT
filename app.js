@@ -1,4 +1,4 @@
-// ETC 2026 P&L Dashboard
+// elitetrade.club 2026 P&L Dashboard
 // Live data from Google Sheets via gviz CSV. Sheet must be "Anyone with the link can view".
 
 const SHEET_ID = "1rrYVlV4-ITMt7BVG57wAgD0JA0OAC_btmCXhHF_g35E";
@@ -18,8 +18,6 @@ const escapeHtml = (s) => String(s == null ? "" : s)
   .replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
   .replaceAll('"',"&quot;").replaceAll("'","&#39;");
 
-// Derived helpers: the sheet sometimes leaves "Invoice Amount" blank and only fills "Inv Amount rcvd".
-// We treat the "billed amount" as Invoice Amount when present, otherwise fall back to Inv Amount rcvd.
 const billedAmount = (r) => {
   const inv = parseMoney(r["Invoice Amount"]);
   if (inv > 0) return inv;
@@ -29,11 +27,9 @@ const receivedAmount = (r) => {
   const status = (r["STATUS"] || r["Status"] || "").toString().toLowerCase();
   const rcv = parseMoney(r["Inv Amount rcvd"] || r["Inv Amount Rcvd"]);
   if (rcv > 0) return rcv;
-  // If status says "Paid" but column blank, fall back to billed
   if (status.includes("paid")) return billedAmount(r);
   return 0;
 };
-const isPaid = (r) => (r["STATUS"] || r["Status"] || "").toString().toLowerCase().includes("paid");
 
 const STATE = {
   rows: [],
@@ -43,7 +39,6 @@ const STATE = {
   theme: localStorage.getItem("etc-theme") || "light",
 };
 
-// ---------- Data loading ----------
 async function loadSheet(name){
   try{
     const res = await fetch(csvUrl(name), { cache: "no-store" });
@@ -86,7 +81,6 @@ async function loadAll(){
 }
 function setLoading(b){ const d = $("status-dot"); if(d) d.style.background = b ? "var(--warn)" : "var(--success)"; }
 
-// ---------- Filters / sort ----------
 function statusClass(s){
   const t = (s||"").toLowerCase();
   if(t.includes("paid")) return "pill-paid";
@@ -136,7 +130,6 @@ function buildFilterOptions(){
   }));
 }
 
-// ---------- KPIs ----------
 function computeKpis(rows){
   let billed = 0, received = 0;
   rows.forEach(r => { billed += billedAmount(r); received += receivedAmount(r); });
@@ -153,7 +146,56 @@ function renderKpis(rows){
   $("kpi-rate-bar").style.width = ratePct + "%";
 }
 
-// ---------- Table ----------
+// ---------- Monthly breakdown table ----------
+function renderMonthly(){
+  // Always show all 6 months regardless of filters (so user always sees the full year)
+  // But respect the search filter so it stays useful.
+  const baseRows = STATE.rows.filter(r => {
+    const q = STATE.filters.search.toLowerCase();
+    if(!q) return true;
+    return Object.values(r).some(v => (v || "").toString().toLowerCase().includes(q));
+  });
+  const monthlyAgg = {};
+  SHEETS.forEach(m => monthlyAgg[m] = { count: 0, billed: 0, received: 0 });
+  baseRows.forEach(r => {
+    if(!monthlyAgg[r._month]) return;
+    monthlyAgg[r._month].count += 1;
+    monthlyAgg[r._month].billed += billedAmount(r);
+    monthlyAgg[r._month].received += receivedAmount(r);
+  });
+
+  const tbody = document.querySelector("#monthly-table tbody");
+  let totalCount = 0, totalBilled = 0, totalReceived = 0;
+  tbody.innerHTML = SHEETS.map(m => {
+    const a = monthlyAgg[m];
+    const outstanding = Math.max(0, a.billed - a.received);
+    const rate = a.billed > 0 ? Math.min(100, (a.received / a.billed) * 100) : 0;
+    totalCount += a.count; totalBilled += a.billed; totalReceived += a.received;
+    return "<tr>" +
+      "<td><strong>" + m + "</strong></td>" +
+      "<td class='num'>" + a.count + "</td>" +
+      "<td class='num'>" + fmtMoney(a.billed) + "</td>" +
+      "<td class='num'>" + fmtMoney(a.received) + "</td>" +
+      "<td class='num'>" + fmtMoney(outstanding) + "</td>" +
+      "<td><div class='rate-cell'><span class='rate-pct'>" + rate.toFixed(1) + "%</span>" +
+        "<div class='progress progress-sm'><div class='progress-bar' style='width:" + rate + "%'></div></div></div></td>" +
+    "</tr>";
+  }).join("");
+
+  const totalOutstanding = Math.max(0, totalBilled - totalReceived);
+  const totalRate = totalBilled > 0 ? Math.min(100, (totalReceived / totalBilled) * 100) : 0;
+  document.querySelector("#monthly-table tfoot").innerHTML = "<tr>" +
+    "<td><strong>Year to Date</strong></td>" +
+    "<td class='num'>" + totalCount + "</td>" +
+    "<td class='num'>" + fmtMoney(totalBilled) + "</td>" +
+    "<td class='num'>" + fmtMoney(totalReceived) + "</td>" +
+    "<td class='num'>" + fmtMoney(totalOutstanding) + "</td>" +
+    "<td><div class='rate-cell'><span class='rate-pct'>" + totalRate.toFixed(1) + "%</span>" +
+      "<div class='progress progress-sm'><div class='progress-bar' style='width:" + totalRate + "%'></div></div></div></td>" +
+  "</tr>";
+}
+
+// ---------- Invoices table ----------
 const COLUMNS = [
   { key: "_month",         label: "Month" },
   { key: "Invoice ID",     label: "Invoice ID" },
@@ -197,17 +239,14 @@ function renderTable(rows){
         "</tr>";
     }).join("");
   }
-
   const { billed, received } = computeKpis(rows);
-  const tfoot = document.querySelector("#invoices tfoot");
-  tfoot.innerHTML = "<tr>" +
+  document.querySelector("#invoices tfoot").innerHTML = "<tr>" +
     "<td colspan='5'>Total (" + rows.length + " invoice" + (rows.length === 1 ? "" : "s") + ")</td>" +
     "<td class='num'>" + fmtMoney(billed) + "</td>" +
     "<td class='num'>" + fmtMoney(received) + "</td>" +
     "<td></td></tr>";
 }
 
-// ---------- Charts ----------
 let monthChart, statusChart;
 function renderCharts(rows){
   const byMonth = {};
@@ -262,15 +301,14 @@ function renderCharts(rows){
   });
 }
 
-// ---------- Render orchestration ----------
 function render(){
   const rows = sortRows(filteredRows());
   renderKpis(rows);
+  renderMonthly();
   renderTable(rows);
   renderCharts(rows);
 }
 
-// ---------- CSV Export ----------
 function exportCsv(){
   const rows = sortRows(filteredRows());
   const headers = ["Month","Invoice ID","Inv Date","Company","Affiliate Name","Billed","Received","STATUS"];
@@ -286,14 +324,12 @@ function exportCsv(){
   URL.revokeObjectURL(url);
 }
 
-// ---------- Theme ----------
 function applyTheme(){
   document.documentElement.dataset.theme = STATE.theme;
   const btn = $("theme-toggle");
   if(btn) btn.textContent = STATE.theme === "dark" ? "☀️" : "🌙";
 }
 
-// ---------- Wire ----------
 function wire(){
   $("search").addEventListener("input", (e) => { STATE.filters.search = e.target.value; render(); });
   $("month-filter").addEventListener("change", (e) => { STATE.filters.month = e.target.value; render(); });
