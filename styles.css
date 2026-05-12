@@ -169,3 +169,13 @@ tfoot td{padding:12px 14px;font-weight:700;background:var(--surface-2);border-to
 
 /* Footer */
 .site-footer{padding:20px 28px;text-align:center;color:var(--muted);font-size:12px;border-top:1px solid var(--line);background:var(--surface)}
+
+
+/* Monthly breakdown table specific */
+.monthly-section .table-wrap{border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden}
+.rate-cell{display:flex;align-items:center;gap:10px;min-width:140px}
+.rate-pct{font-weight:700;color:var(--ink);min-width:48px;font-variant-numeric:tabular-nums}
+.progress-sm{flex:1;height:6px;background:var(--surface-2);border-radius:999px;overflow:hidden}
+.progress-sm .progress-bar{height:100%}
+#monthly-table tbody tr td:first-child{color:var(--primary)}
+#monthly-table tfoot td{background:var(--primary-50);color:var(--ink)}
